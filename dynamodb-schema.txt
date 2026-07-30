@@ -1,0 +1,10 @@
+DynamoDB schema:
+Partition key: City -> String
+Attribute: temperature -> Number
+
+API Gateway:
+Create REST API with ANY method and Proxy integration with Lambda function
+
+Lambda Function:
+Python 3.11
+IAM Role to allow 1. Basic Lambda execution 2. DynamoDB Readonly policy

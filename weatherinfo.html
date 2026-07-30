@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weather App</title>
+    <style>
+        :root{
+            --card-bg: rgba(255,255,255,0.85);
+            --accent: #ff7e5f;
+        }
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(180deg,#e0f7fa,#b2ebf2);
+            transition: background 600ms ease;
+        }
+        .container{
+            width: 480px;
+            max-width: 94vw;
+            background: var(--card-bg);
+            border-radius: 12px;
+            padding: 22px;
+            box-shadow: 0 8px 30px rgba(0,0,0,0.12);
+        }
+        h2{margin:0 0 14px 0}
+        .controls{display:flex;gap:10px;align-items:center}
+        select, button{padding:8px 12px;border-radius:6px;border:1px solid #ccc;background:white}
+        #result{margin-top:18px}
+        .weather-card{display:flex;gap:14px;align-items:center}
+        .icon{font-size:48px}
+        .temp{font-size:34px;font-weight:700}
+        .meta{color:#333}
+        .suggestion{margin-top:8px;padding:10px;background:#fff;border-radius:8px}
+        .thermo{width:24px;height:140px;background:linear-gradient(#eee,#ddd);border-radius:12px;position:relative;overflow:hidden}
+        .mercury{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(180deg,#ff4d4d,#ffb3b3);height:10%;transition:height 700ms ease}
+        .controls-row{margin-top:12px;display:flex;justify-content:space-between;align-items:center}
+        .unit-toggle{background:transparent;border:none;color:var(--accent);cursor:pointer;font-weight:600}
+        @media (max-width:520px){.icon{font-size:42px}.temp{font-size:28px}}
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h2>Weather — Get Temperature by City</h2>
+
+        <div class="controls">
+            <label for="city">City:</label>
+            <select id="city">
+                <option value="delhi">Delhi</option>
+                <option value="pune">Pune</option>
+                <option value="mumbai">Mumbai</option>
+            </select>
+            <button id="getBtn">Get Temperature</button>
+        </div>
+
+        <div class="controls-row">
+            <div style="font-size:13px;color:#666">Local time: <span id="localTime">—</span></div>
+            <button class="unit-toggle" id="toggleUnit">Show °F</button>
+        </div>
+
+        <div id="result"></div>
+    </div>
+
+    <script>
+        const apiBase = 'https://1y0kqixms7.execute-api.ap-south-1.amazonaws.com/demo-1';
+        const getBtn = document.getElementById('getBtn');
+        const result = document.getElementById('result');
+        const localTime = document.getElementById('localTime');
+        const toggleUnitBtn = document.getElementById('toggleUnit');
+        let showF = false;
+
+        function updateLocalTime(){
+            const now = new Date();
+            localTime.textContent = now.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+        }
+        setInterval(updateLocalTime, 30_000);
+        updateLocalTime();
+
+        toggleUnitBtn.addEventListener('click', () => {
+            showF = !showF;
+            toggleUnitBtn.textContent = showF ? 'Show °C' : 'Show °F';
+            // if there's a displayed temp, refresh display
+            const displayed = result.dataset && result.dataset.lastTempC;
+            if(displayed) renderWeather(parseFloat(displayed), result.dataset.city);
+        });
+
+        getBtn.addEventListener('click', getTemperature);
+
+        async function getTemperature() {
+            const city = document.getElementById('city').value;
+            result.innerHTML = '<div style="color:#666">Loading…</div>';
+            // Try a few common casing variants in case the backend is case-sensitive
+            const variants = [city, capitalize(city), city.toUpperCase(), city.toLowerCase()];
+            let lastError = 'Unknown error';
+            for (const v of variants) {
+                const apiUrl = `${apiBase}?city=${encodeURIComponent(v)}`;
+                console.debug('Trying city variant', v, apiUrl);
+                try {
+                    const response = await fetch(apiUrl);
+                    if (!response.ok) {
+                        // try to capture response body for debugging
+                        let bodyText = '';
+                        try { bodyText = await response.text(); } catch(e) { /* ignore */ }
+                        lastError = `Status ${response.status} ${response.statusText}${bodyText ? ' — ' + bodyText : ''}`;
+                        continue; // try next variant
+                    }
+                    const data = await response.json();
+                    if (data == null || typeof data.temperature === 'undefined') {
+                        lastError = 'Response missing temperature field';
+                        console.debug('Response body:', data);
+                        continue;
+                    }
+                    const temperature = Number(data.temperature); // assume Celsius
+                    renderWeather(temperature, v);
+                    return;
+                } catch (error) {
+                    lastError = error.message || String(error);
+                    console.debug('Fetch error for variant', v, lastError);
+                    continue;
+                }
+            }
+            result.innerHTML = `<div style="color:#b00020">Error fetching data for ${city}: ${lastError}</div>`;
+        }
+
+        function renderWeather(tempC, city){
+            result.dataset.lastTempC = String(tempC);
+            result.dataset.city = city;
+            const cityDisplay = capitalize(city);
+            const tempF = (tempC * 9/5) + 32;
+            const displayTemp = showF ? `${tempF.toFixed(1)} °F` : `${tempC.toFixed(1)} °C`;
+
+            // choose icon and background by tempC
+            const {icon, bg, mood} = pickWeatherByTemp(tempC);
+            document.body.style.background = bg;
+
+            // thermometer fill percent: clamp temp range -10..50
+            const min = -10, max = 50;
+            const pct = Math.max(0, Math.min(100, ((tempC - min) / (max - min)) * 100));
+
+            result.innerHTML = `
+                <div class="weather-card">
+                    <div>
+                        <div class="icon">${icon}</div>
+                    </div>
+                    <div>
+                        <div class="temp">${displayTemp}</div>
+                        <div class="meta">${cityDisplay} — ${mood}</div>
+                        <div class="suggestion">${makeSuggestion(tempC)}</div>
+                    </div>
+                    <div style="margin-left:auto;display:flex;align-items:center;gap:12px">
+                        <div class="thermo" aria-hidden>
+                            <div class="mercury" id="mercury" style="height:${pct}%"></div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function pickWeatherByTemp(t){
+            if(t <= 0) return {icon:'❄️', bg:'linear-gradient(180deg,#d0e7ff,#f0f8ff)', mood:'Freezing'};
+            if(t <= 10) return {icon:'🧊', bg:'linear-gradient(180deg,#cfe9ff,#e6f7ff)', mood:'Chilly'};
+            if(t <= 20) return {icon:'🌤️', bg:'linear-gradient(180deg,#fff7d6,#e6f9ff)', mood:'Cool'};
+            if(t <= 30) return {icon:'☀️', bg:'linear-gradient(180deg,#ffe7b6,#ffd6a5)', mood:'Warm'};
+            return {icon:'🔥', bg:'linear-gradient(180deg,#ffb6b6,#ffdfd1)', mood:'Hot'};
+        }
+
+        function makeSuggestion(t){
+            if(t <= 0) return 'Brrr — wear a heavy coat, hat, and gloves.';
+            if(t <= 10) return 'Pretty chilly — bring a jacket and warm shoes.';
+            if(t <= 20) return 'Comfortable — a light sweater should do.';
+            if(t <= 30) return 'Nice weather — sunglasses and light clothing recommended.';
+            return 'Very hot — stay hydrated and avoid midday sun.';
+        }
+
+        function capitalize(s){
+            return s.charAt(0).toUpperCase() + s.slice(1);
+        }
+    </script>
+
+</body>
+</html>
